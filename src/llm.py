@@ -1,0 +1,169 @@
+"""Optional semantic layer powered by GitHub Models (free, GitHub-native).
+
+Activates only when a token is present (the Actions GITHUB_TOKEN with
+`models: read`, or GITHUB_MODELS_TOKEN / a PAT locally). It takes the fresh
+candidate articles for a run and, in ONE batched call, does what keyword rules
+cannot:
+  * semantic same-event de-duplication (merge "mua thêm cổ phiếu TLG" and
+    "thâu tóm Thiên Long" into one), and
+  * an analyst-style 2-sentence Vietnamese summary + ticker tags per kept story.
+
+Everything is best-effort: no token, a bad response, or a rate-limit (429) all
+fall back cleanly to the keyword engine + extractive summaries. The bot never
+depends on it.
+
+Endpoint is OpenAI-compatible:
+  POST https://models.github.ai/inference/chat/completions
+  Authorization: Bearer <token>
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+
+import requests
+
+from .models import Article
+
+log = logging.getLogger("llm")
+
+ENDPOINT = os.environ.get(
+    "GITHUB_MODELS_ENDPOINT",
+    "https://models.github.ai/inference/chat/completions",
+)
+MODEL = os.environ.get("GITHUB_MODELS_MODEL", "openai/gpt-4o-mini")
+MAX_ITEMS = int(os.environ.get("LLM_MAX_ITEMS", "40"))   # cap tokens/cost per run
+TIMEOUT = 40
+
+
+def token() -> str | None:
+    return os.environ.get("GITHUB_MODELS_TOKEN") or os.environ.get("GITHUB_TOKEN")
+
+
+def available() -> bool:
+    return bool(token())
+
+
+def _coverage_brief(coverage: dict) -> str:
+    lines = []
+    for tk, meta in coverage.get("tickers", {}).items():
+        lines.append(f"- {tk}: {meta.get('name','')} ({meta.get('sector','')})")
+    return "\n".join(lines)
+
+
+def _build_messages(articles: list[Article], coverage: dict) -> list[dict]:
+    brief = _coverage_brief(coverage)
+    items = []
+    for i, a in enumerate(articles):
+        snippet = (a.body or a.summary_raw or "")[:500]
+        items.append(
+            f'{i}. TITLE: {a.title}\n   SOURCE: {a.source_name}\n'
+            f'   HINT_TICKERS: {",".join(a.tickers)}\n   SNIPPET: {snippet}'
+        )
+    payload = "\n\n".join(items)
+
+    system = (
+        "Bạn là biên tập viên tin tức chứng khoán, phụ trách danh mục cổ phiếu "
+        "sau (ngành Hàng không & Công nghiệp Việt Nam):\n" + brief + "\n\n"
+        "Nhiệm vụ: với danh sách tin bên dưới, (1) GỘP các tin nói về CÙNG một "
+        "sự kiện và chỉ giữ lại MỘT tin đại diện cho mỗi sự kiện (ưu tiên tin "
+        "đầy đủ/uy tín hơn); (2) LOẠI các tin không thực sự liên quan đến bất kỳ "
+        "mã nào trong danh mục; (3) với mỗi tin GIỮ LẠI, xác định danh sách mã "
+        "liên quan (chỉ trong danh mục; có thể khác HINT) và viết TÓM TẮT 2 câu "
+        "tiếng Việt, tập trung tác động tới doanh nghiệp/cổ phiếu. Hãy thận trọng: "
+        "chỉ loại khi chắc chắn trùng lặp hoặc không liên quan."
+    )
+    user = (
+        "DANH SÁCH TIN:\n" + payload + "\n\n"
+        'Trả về DUY NHẤT một JSON object dạng: '
+        '{"items":[{"keep":<index tin giữ lại>,"tickers":["ACV",...],'
+        '"summary":"..."}]}. Mỗi sự kiện chỉ một phần tử. Không thêm giải thích.'
+    )
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def _parse(content: str) -> list[dict] | None:
+    if not content:
+        return None
+    # strip code fences if any
+    content = re.sub(r"^```(?:json)?|```$", "", content.strip(), flags=re.MULTILINE).strip()
+    try:
+        data = json.loads(content)
+    except Exception:
+        m = re.search(r"\{.*\}", content, re.DOTALL)
+        if not m:
+            return None
+        try:
+            data = json.loads(m.group(0))
+        except Exception:
+            return None
+    items = data.get("items") if isinstance(data, dict) else None
+    return items if isinstance(items, list) else None
+
+
+def refine(articles: list[Article], coverage: dict) -> list[Article] | None:
+    """Return the de-duplicated, summarised, re-tagged subset of `articles`,
+    or None to signal 'fall back to the keyword path'."""
+    if not available() or not articles:
+        return None
+
+    batch = articles[:MAX_ITEMS]
+    valid_tickers = set(coverage.get("tickers", {}).keys())
+    body = {
+        "model": MODEL,
+        "messages": _build_messages(batch, coverage),
+        "temperature": 0.1,
+        "response_format": {"type": "json_object"},
+    }
+    headers = {
+        "Authorization": f"Bearer {token()}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    try:
+        r = requests.post(ENDPOINT, headers=headers, json=body, timeout=TIMEOUT)
+        if r.status_code == 429:
+            log.warning("GitHub Models rate-limited (429) -> keyword fallback")
+            return None
+        if r.status_code in (401, 403):
+            log.warning("GitHub Models auth %s -> keyword fallback "
+                        "(need token with models:read)", r.status_code)
+            return None
+        r.raise_for_status()
+        content = r.json()["choices"][0]["message"]["content"]
+    except Exception as exc:
+        log.warning("GitHub Models call failed (%s) -> keyword fallback", exc)
+        return None
+
+    items = _parse(content)
+    if items is None:
+        log.warning("GitHub Models returned unparseable JSON -> keyword fallback")
+        return None
+
+    kept: list[Article] = []
+    seen_idx = set()
+    for it in items:
+        try:
+            idx = int(it.get("keep"))
+        except (TypeError, ValueError):
+            continue
+        if idx < 0 or idx >= len(batch) or idx in seen_idx:
+            continue
+        seen_idx.add(idx)
+        art = batch[idx]
+        tickers = [t for t in (it.get("tickers") or []) if t in valid_tickers]
+        if tickers:
+            art.tickers = tickers
+        summary = (it.get("summary") or "").strip()
+        if summary:
+            art.final_summary = summary[:600]
+        if art.tickers:               # keep only if still mapped to coverage
+            kept.append(art)
+
+    if not kept:
+        log.warning("GitHub Models kept 0 items -> keyword fallback")
+        return None
+    log.info("GitHub Models: %d candidates -> %d unique stories", len(batch), len(kept))
+    return kept

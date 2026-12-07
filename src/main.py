@@ -24,6 +24,7 @@ from .models import Article
 from .scraper import fetch_all, fetch_body, _session
 from .sources import build_feeds
 from .db import NewsDB
+from . import llm
 from .summarizer import summarize
 from .telegram import Telegram
 
@@ -52,6 +53,8 @@ def parse_args():
                     help="Do everything except send to Telegram (prints messages).")
     ap.add_argument("--max", type=int, default=int(os.environ.get("MAX_MESSAGES", "25")),
                     help="Max messages to send in one run (safety cap).")
+    ap.add_argument("--no-llm", action="store_true",
+                    help="Skip the GitHub Models layer; use the keyword engine only.")
     ap.add_argument("--no-body", action="store_true",
                     help="Skip fetching article bodies (faster, weaker summaries).")
     ap.add_argument("--verbose", action="store_true")
@@ -99,10 +102,22 @@ def main():
     log.info("new (not previously sent): %d", len(fresh))
 
     # Rank: highest relevance score first, newest first.
-    fresh.sort(
-        key=lambda a: (a.score, a.published.timestamp() if a.published else 0.0),
-        reverse=True,
-    )
+    def _rank(a):
+        return (a.score, a.published.timestamp() if a.published else 0.0)
+    fresh.sort(key=_rank, reverse=True)
+
+    # 4a) Optional semantic layer (GitHub Models). Does semantic same-event
+    #     de-dup + re-tagging + summaries in one batched call. Falls back to the
+    #     keyword path (returns None) when no token / rate-limited / error.
+    llm_used = False
+    if not args.no_llm and llm.available():
+        refined = llm.refine(fresh, coverage)
+        if refined is not None:
+            fresh = sorted(refined, key=_rank, reverse=True)
+            llm_used = True
+            log.info("semantic layer active (GitHub Models)")
+    elif not args.no_llm:
+        log.info("no model token -> keyword engine only")
 
     # 4b) Per-ticker burst cap — stop any single name flooding the channel, even
     #     when same-event dedup misses a reworded headline.
@@ -123,12 +138,14 @@ def main():
                  len(fresh), len(capped), max_run, max_day)
     fresh = capped[: args.max]
 
-    # 5) Enrich + summarize (extractive, no external API)
+    # 5) Enrich + summarize. The semantic layer may have already written a
+    #    summary; only fall back to the extractive summarizer when it didn't.
     sess = _session(settings.get("user_agent", "HanCoverageBot/1.0"))
     for art in fresh:
-        if not args.no_body:
+        if not args.no_body and not art.body:
             art.body = fetch_body(art.url, settings, session=sess)
-        art.final_summary = summarize(art)
+        if not art.final_summary:
+            art.final_summary = summarize(art)
 
     # 6) Deliver
     token = config.env("TELEGRAM_BOT_TOKEN")

@@ -6,7 +6,12 @@ company/ticker is **never named**), de-duplicates across sources and across runs
 and pushes each matched story to a Telegram group — **one news item per message**
 with headline + summary + which tickers it relates to + link.
 
-No external model/API is used. Runs on GitHub Actions cron.
+Runs on GitHub Actions cron. The core pipeline is fully self-contained (keyword
+relevance + extractive summaries, no API). An **optional semantic layer** uses
+**GitHub Models** — the free, GitHub-native inference API — as an extra
+cross-source de-duplication filter and to write sharper summaries; it needs no
+secret (the Action's built-in `GITHUB_TOKEN` with `models: read`) and the bot
+falls back automatically to the keyword engine whenever it is unavailable.
 
 **Coverage:** `ACV` `HVN` `VJC` `AST` (aviation) · `DGC` `DHC` `PTB` `TLG` (industrials)
 
@@ -19,7 +24,11 @@ No external model/API is used. Runs on GitHub Actions cron.
              ├─► scrape ─► keyword relevance ─► dedup (run) ─► dedup (history)
  Google News ┘            + ticker tagging                      │
                                                                 ▼
-          Telegram  ◄── render (1 msg/news) ◄── extractive summary ◄── fetch body
+                                            GitHub Models layer (optional):
+                                            semantic same-event dedup + summary
+                                                                │  └─ fallback ─┐
+                                                                ▼               ▼
+          Telegram  ◄── render (1 msg/news) ◄──────── summary (LLM or extractive)
 ```
 
 1. **Scrape** (`src/scraper.py`) — pulls ~18 curated RSS feeds (CafeF, Vietstock,
@@ -53,8 +62,20 @@ No external model/API is used. Runs on GitHub Actions cron.
    python -m src.db 30        # show the last 30 stories sent
    ```
 
-4. **Summary** (`src/summarizer.py`) — purely extractive: lead sentence + the
-   sentences carrying the matched driver terms ("why it matters"). No API.
+   **Semantic layer (optional, `src/llm.py`)** — when a token is present, the
+   fresh candidates are sent to **GitHub Models** in one batched call that does
+   what keyword rules cannot: it merges stories about the *same event* worded
+   differently across outlets (e.g. *"TLG chia cổ tức tiền mặt"* vs *"Thiên Long
+   thông qua phương án cổ tức"*), drops anything not truly tied to the coverage,
+   re-tags tickers, and writes a 2-sentence Vietnamese summary. It is **best
+   effort**: no token, a rate-limit (429), an auth error, or any bad response
+   all fall back cleanly to the keyword path below — the bot never depends on it.
+   Disable it for a run with `--no-llm`. Tune via env: `GITHUB_MODELS_MODEL`
+   (default `openai/gpt-4o-mini`), `LLM_MAX_ITEMS` (default 40).
+
+4. **Summary** (`src/summarizer.py`) — used whenever the semantic layer didn't
+   write one: purely extractive — lead sentence + the sentences carrying the
+   matched driver terms ("why it matters"). No API.
 
 5. **Telegram** (`src/telegram.py`) — one minimal, informative message per
    article (no icons, no large link-preview card):
@@ -141,6 +162,7 @@ src/scraper.py         fetch feeds + article bodies (backoff, gnews unwrap)
 src/sources.py         build feed list + Google-News search feeds
 src/filters.py         relevance scoring + tagging + dedup
 src/summarizer.py      extractive summary (no API)
+src/llm.py             optional GitHub Models semantic dedup/summary layer
 src/telegram.py        message rendering + delivery
 src/db.py              SQLite log + cross-run dedup (NewsDB); `python -m src.db`
 src/main.py            pipeline orchestration
