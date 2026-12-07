@@ -22,6 +22,7 @@ class Article:
     tickers: list[str] = field(default_factory=list)   # matched tickers, ranked
     reasons: dict[str, list[str]] = field(default_factory=dict)  # ticker -> hit terms
     score: float = 0.0
+    event_cat: str = ""            # event category (for same-event dedup)
     final_summary: str = ""        # the summary pushed to Telegram
 
     @property

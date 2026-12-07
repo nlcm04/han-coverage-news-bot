@@ -36,6 +36,21 @@ class RelevanceEngine:
         self.default_min = int(d.get("min_score", 6))
         self.tickers = coverage.get("tickers", {})
         self.macro = coverage.get("macro_themes", [])
+        self.event_categories = coverage.get("event_categories", {})
+
+    def classify_event(self, title_norm: str, body_norm: str) -> str:
+        """Pick the event category with the most keyword hits (title weighted)."""
+        best, best_score = "", 0
+        for cat, phrases in self.event_categories.items():
+            score = 0
+            for p in phrases:
+                if textutil.contains_phrase(title_norm, p):
+                    score += 2
+                elif textutil.contains_phrase(body_norm, p):
+                    score += 1
+            if score > best_score:
+                best, best_score = cat, score
+        return best
 
     def _hits(self, phrases, title_norm, body_norm):
         """Return list of (phrase, in_title) for phrases present in title/body."""
@@ -120,6 +135,7 @@ class RelevanceEngine:
         art.tickers = [t for t, _ in ranked]
         art.score = ranked[0][1]
         art.reasons = {t: _dedupe_keep_order(reasons.get(t, [])) for t, _ in ranked}
+        art.event_cat = self.classify_event(title_norm, body_norm)
         return True
 
 
@@ -135,6 +151,24 @@ def _dedupe_keep_order(items):
 # ---------------------------------------------------------------------------
 # Deduplication
 # ---------------------------------------------------------------------------
+def same_event(fp_a, tickers_a, cat_a, fp_b, tickers_b, cat_b) -> bool:
+    """Two stories are the same event if EITHER:
+      * their headlines are lexically similar (titles_similar), OR
+      * they share the same primary ticker AND the same non-empty event
+        category (e.g. both TLG + ma_ownership) — this catches same-event
+        stories whose headlines use completely different words.
+    """
+    if textutil.titles_similar(fp_a, fp_b):
+        return True
+    if cat_a and cat_a == cat_b and tickers_a and tickers_b:
+        if tickers_a[0] == tickers_b[0]:
+            # tiny lexical anchor (same ticker => company tokens shared) guards
+            # against merging two headlines that share literally nothing.
+            if len(fp_a & fp_b) >= 2:
+                return True
+    return False
+
+
 def dedup_within_run(articles: list[Article]) -> list[Article]:
     """Collapse the same story arriving from multiple feeds in one run.
     Keep the richer/more authoritative copy; merge ticker tags & reasons."""
@@ -146,7 +180,8 @@ def dedup_within_run(articles: list[Article]) -> list[Article]:
             if existing.canonical == art.canonical:
                 dup_of = existing
                 break
-            if textutil.titles_similar(existing.fingerprint, fp):
+            if same_event(existing.fingerprint, existing.tickers, existing.event_cat,
+                           fp, art.tickers, art.event_cat):
                 dup_of = existing
                 break
         if dup_of is None:

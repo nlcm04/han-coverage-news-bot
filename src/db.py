@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import textutil
+from .filters import same_event
 from .models import Article
 
 log = logging.getLogger("db")
@@ -25,20 +26,26 @@ ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "state" / "news.db"
 LEGACY_JSON = ROOT / "state" / "seen.json"
 DEFAULT_DEDUP_WINDOW_DAYS = 30
+DEFAULT_EVENT_WINDOW_HOURS = 72
 
 
 class NewsDB:
-    def __init__(self, path: Path = DB_PATH, dedup_window_days: int = DEFAULT_DEDUP_WINDOW_DAYS):
+    def __init__(self, path: Path = DB_PATH,
+                 dedup_window_days: int = DEFAULT_DEDUP_WINDOW_DAYS,
+                 event_window_hours: int = DEFAULT_EVENT_WINDOW_HOURS):
         self.path = path
         self.window_days = dedup_window_days
+        self.event_window_hours = event_window_hours
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(self.path))
         self.conn.row_factory = sqlite3.Row
         self._init_schema()
+        self._migrate_columns()
         self._migrate_from_json()
         self._recent_fps = self._load_recent_fingerprints()
-        log.info("db ready: %d rows total, %d in %d-day dedup window",
-                 self.count(), len(self._recent_fps), self.window_days)
+        self._event_rows = self._load_event_rows()
+        log.info("db ready: %d rows total, %d in dedup window, %d in event window",
+                 self.count(), len(self._recent_fps), len(self._event_rows))
 
     # ---- schema ---------------------------------------------------------
     def _init_schema(self):
@@ -53,6 +60,7 @@ class NewsDB:
                 reasons       TEXT,
                 source        TEXT,
                 score         REAL,
+                event_cat     TEXT,
                 published     TEXT,
                 sent_at       TEXT NOT NULL
             );
@@ -61,6 +69,14 @@ class NewsDB:
             """
         )
         self.conn.commit()
+
+    def _migrate_columns(self):
+        """Add columns introduced after the first deployment (e.g. event_cat)."""
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(sent_news)")}
+        if "event_cat" not in cols:
+            self.conn.execute("ALTER TABLE sent_news ADD COLUMN event_cat TEXT DEFAULT ''")
+            self.conn.commit()
+            log.info("schema migrated: added event_cat column")
 
     # ---- one-time migration from the old JSON store ---------------------
     def _migrate_from_json(self):
@@ -73,9 +89,10 @@ class NewsDB:
             if not ids:
                 return
             now = datetime.now(timezone.utc).isoformat()
-            rows = [(uid, "", "", "", "", "", "legacy", 0.0, "", now) for uid in ids]
+            rows = [(uid, "legacy", now) for uid in ids]
             self.conn.executemany(
-                "INSERT OR IGNORE INTO sent_news VALUES (?,?,?,?,?,?,?,?,?,?)", rows
+                "INSERT OR IGNORE INTO sent_news (uid, source, sent_at) VALUES (?,?,?)",
+                rows,
             )
             self.conn.commit()
             log.info("migrated %d ids from legacy seen.json", len(rows))
@@ -91,14 +108,33 @@ class NewsDB:
         )
         return [frozenset(r["fingerprint"].split()) for r in cur.fetchall()]
 
+    def _load_event_rows(self):
+        """Recent (fingerprint, tickers, event_cat) for same-event dedup."""
+        cutoff = _iso_hours_ago(self.event_window_hours)
+        cur = self.conn.execute(
+            "SELECT fingerprint, tickers, event_cat FROM sent_news "
+            "WHERE sent_at >= ? AND tickers <> ''",
+            (cutoff,),
+        )
+        rows = []
+        for r in cur.fetchall():
+            fp = frozenset((r["fingerprint"] or "").split())
+            tickers = (r["tickers"] or "").split(",") if r["tickers"] else []
+            rows.append((fp, tickers, r["event_cat"] or ""))
+        return rows
+
     def seen(self, art: Article) -> bool:
-        """True if this article (or a near-duplicate) was already sent."""
+        """True if this article (or a near-/same-event duplicate) was already sent."""
         cur = self.conn.execute("SELECT 1 FROM sent_news WHERE uid = ?", (art.uid,))
         if cur.fetchone():
             return True
         fp = art.fingerprint
         for other in self._recent_fps:
             if textutil.titles_similar(fp, other):
+                return True
+        # same-event (same ticker + same event category within the event window)
+        for ofp, otickers, ocat in self._event_rows:
+            if same_event(fp, art.tickers, art.event_cat, ofp, otickers, ocat):
                 return True
         return False
 
@@ -107,7 +143,10 @@ class NewsDB:
         """Log a sent article. Idempotent on uid."""
         now = datetime.now(timezone.utc).isoformat()
         self.conn.execute(
-            "INSERT OR IGNORE INTO sent_news VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO sent_news "
+            "(uid, canonical_url, title, fingerprint, tickers, reasons, source, "
+            " score, event_cat, published, sent_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (
                 art.uid,
                 art.canonical,
@@ -117,17 +156,33 @@ class NewsDB:
                 _reasons_text(art),
                 art.source_name,
                 float(art.score),
+                art.event_cat,
                 art.published.isoformat() if art.published else "",
                 now,
             ),
         )
         self.conn.commit()
-        # keep the in-memory dedup set current within this run
+        # keep the in-memory dedup sets current within this run
         self._recent_fps.append(art.fingerprint)
+        self._event_rows.append((art.fingerprint, art.tickers, art.event_cat))
 
     # ---- housekeeping / inspection -------------------------------------
     def count(self) -> int:
         return self.conn.execute("SELECT COUNT(*) FROM sent_news").fetchone()[0]
+
+    def ticker_counts_since(self, hours: int) -> dict[str, int]:
+        """How many stories per PRIMARY ticker were sent in the last `hours`."""
+        cutoff = _iso_hours_ago(hours)
+        cur = self.conn.execute(
+            "SELECT tickers FROM sent_news WHERE sent_at >= ? AND tickers <> ''",
+            (cutoff,),
+        )
+        counts: dict[str, int] = {}
+        for r in cur.fetchall():
+            primary = (r["tickers"] or "").split(",")[0]
+            if primary:
+                counts[primary] = counts.get(primary, 0) + 1
+        return counts
 
     def recent(self, limit: int = 20) -> list[sqlite3.Row]:
         return self.conn.execute(
@@ -155,6 +210,11 @@ def _reasons_text(art: Article) -> str:
 def _iso_days_ago(days: int) -> str:
     from datetime import timedelta
     return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+
+def _iso_hours_ago(hours: int) -> str:
+    from datetime import timedelta
+    return (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
 
 
 # --------------------------------------------------------------------------

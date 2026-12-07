@@ -29,6 +29,79 @@ defaults:
   context_weight: 1
   title_multiplier: 2
 
+# ---------------------------------------------------------------------------
+# EVENT CATEGORIES — used for same-event de-duplication.
+# Two stories about the SAME ticker, in the SAME category, within a short time
+# window are treated as one event (even if their headlines share no words).
+# The category with the most keyword hits in a headline wins; ties -> none.
+# This is what collapses, e.g., "mua thêm cổ phiếu TLG" and "thâu tóm Thiên Long"
+# into a single message. Tune the keyword lists to taste.
+# ---------------------------------------------------------------------------
+event_categories:
+  ma_ownership:
+    - "thâu tóm"
+    - "chào mua công khai"
+    - "chào mua"
+    - "mua thêm cổ phiếu"
+    - "mua cổ phần"
+    - "đăng ký mua"
+    - "thoái vốn"
+    - "đổi chủ"
+    - "cổ đông lớn"
+    - "chuyển nhượng cổ phần"
+    - "chuyển nhượng vốn"
+    - "sáp nhập"
+    - "bán vốn"
+    - "nắm giữ"
+    - "sang tay"
+  legal:
+    - "khởi tố"
+    - "bắt tạm giam"
+    - "điều tra"
+    - "truy tố"
+    - "bị can"
+    - "vi phạm"
+    - "thanh tra"
+    - "cáo trạng"
+    - "nhận hối lộ"
+    - "bắt giam"
+  earnings:
+    - "lợi nhuận"
+    - "doanh thu"
+    - "kết quả kinh doanh"
+    - "báo lãi"
+    - "báo lỗ"
+    - "lãi ròng"
+    - "kqkd"
+    - "tăng trưởng doanh thu"
+  capital:
+    - "phát hành cổ phiếu"
+    - "tăng vốn"
+    - "chia cổ tức"
+    - "trả cổ tức"
+    - "phát hành trái phiếu"
+    - "quyền mua"
+    - "chào bán"
+  project:
+    - "khởi công"
+    - "khánh thành"
+    - "vận hành thương mại"
+    - "động thổ"
+    - "mở rộng nhà máy"
+    - "khai thác"
+    - "mở đường bay"
+    - "khai trương đường bay"
+    - "đi vào hoạt động"
+  management:
+    - "bổ nhiệm"
+    - "từ nhiệm"
+    - "miễn nhiệm"
+    - "chủ tịch mới"
+    - "tân chủ tịch"
+    - "thôi chức"
+    - "ban lãnh đạo"
+    - "ghế hđqt"
+
 tickers:
 
   # ───────────────────────── AVIATION ─────────────────────────

@@ -20,6 +20,14 @@ settings:
   # Near-duplicate suppression window (days). Exact same-URL stories are never
   # re-sent regardless; this governs how long a reworded version is also blocked.
   dedup_window_days: 30
+  # Same-event window (hours): two stories about the same ticker in the same
+  # event category (e.g. an M&A story) within this window collapse to one, even
+  # if their headlines share no words. See coverage.yaml > event_categories.
+  event_window_hours: 72
+  # Burst caps: at most N stories per primary ticker per run / per rolling 24h.
+  # Prevents one busy name (e.g. a takeover saga) from flooding the channel.
+  max_per_ticker_per_run: 3
+  max_per_ticker_per_day: 6
   # Google News locale.
   gnews_hl: "vi"
   gnews_gl: "VN"

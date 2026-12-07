@@ -91,7 +91,10 @@ def main():
     log.info("after within-run dedup: %d", len(relevant))
 
     # 4) Cross-run dedup against the database (already sent before)
-    db = NewsDB(dedup_window_days=int(settings.get("dedup_window_days", 30)))
+    db = NewsDB(
+        dedup_window_days=int(settings.get("dedup_window_days", 30)),
+        event_window_hours=int(settings.get("event_window_hours", 72)),
+    )
     fresh = [a for a in relevant if not db.seen(a)]
     log.info("new (not previously sent): %d", len(fresh))
 
@@ -100,7 +103,25 @@ def main():
         key=lambda a: (a.score, a.published.timestamp() if a.published else 0.0),
         reverse=True,
     )
-    fresh = fresh[: args.max]
+
+    # 4b) Per-ticker burst cap — stop any single name flooding the channel, even
+    #     when same-event dedup misses a reworded headline.
+    max_run = int(settings.get("max_per_ticker_per_run", 3))
+    max_day = int(settings.get("max_per_ticker_per_day", 6))
+    day_counts = db.ticker_counts_since(24)
+    run_counts: dict[str, int] = {}
+    capped: list[Article] = []
+    for art in fresh:
+        pt = art.tickers[0] if art.tickers else "?"
+        rc = run_counts.get(pt, 0)
+        if rc >= max_run or day_counts.get(pt, 0) + rc >= max_day:
+            continue
+        capped.append(art)
+        run_counts[pt] = rc + 1
+    if len(capped) < len(fresh):
+        log.info("per-ticker cap: %d -> %d (run<=%d, day<=%d)",
+                 len(fresh), len(capped), max_run, max_day)
+    fresh = capped[: args.max]
 
     # 5) Enrich + summarize (extractive, no external API)
     sess = _session(settings.get("user_agent", "HanCoverageBot/1.0"))
