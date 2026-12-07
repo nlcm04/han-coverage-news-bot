@@ -20,13 +20,9 @@ on:
         description: "Max messages this run"
         default: "25"
 
-# contents: write  -> commit the updated state file back to the repo.
-# models: read     -> call the free, GitHub-native GitHub Models inference API
-#                     (semantic dedup/summaries layer). Falls back to the
-#                     keyword engine automatically if unavailable.
+# contents: write -> commit the updated state file back to the repo.
 permissions:
   contents: write
-  models: read
 
 # Never let two runs overlap (state file race).
 concurrency:
@@ -55,9 +51,12 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           MAX_MESSAGES: ${{ github.event.inputs.max_messages || '25' }}
-          # Free GitHub-native inference. The built-in GITHUB_TOKEN carries the
-          # models:read scope granted above — no secret to configure.
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional semantic de-dup layer (OpenAI-compatible; Gemini free tier
+          # by default). If this secret is unset the bot runs keyword-only.
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          # Optional overrides to switch provider/model without code changes:
+          # LLM_BASE_URL: https://api.groq.com/openai/v1
+          # LLM_MODEL: llama-3.3-70b-versatile
         run: |
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
             python -m src.main --dry-run

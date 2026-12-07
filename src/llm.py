@@ -1,20 +1,29 @@
-"""Optional semantic layer powered by GitHub Models (free, GitHub-native).
+"""Optional semantic layer — a generic OpenAI-compatible LLM client.
 
-Activates only when a token is present (the Actions GITHUB_TOKEN with
-`models: read`, or GITHUB_MODELS_TOKEN / a PAT locally). It takes the fresh
-candidate articles for a run and, in ONE batched call, does what keyword rules
-cannot:
-  * semantic same-event de-duplication (merge "mua thêm cổ phiếu TLG" and
-    "thâu tóm Thiên Long" into one), and
-  * an analyst-style 2-sentence Vietnamese summary + ticker tags per kept story.
+Its job is the hard part of de-duplication: given the fresh candidates for a
+run, ONE batched call does what keyword rules cannot —
+  * semantic same-event de-dup across sources (merge three outlets' takes on the
+    same TLG/Kokuyo board change into one), and
+  * re-tag tickers + write an analyst-style 2-sentence Vietnamese summary.
 
-Everything is best-effort: no token, a bad response, or a rate-limit (429) all
-fall back cleanly to the keyword engine + extractive summaries. The bot never
-depends on it.
+Provider-agnostic. It speaks the OpenAI Chat Completions format, so it works
+with any compatible endpoint by setting three env vars. Defaults target
+**Google Gemini's free tier** (good Vietnamese, generous free quota):
 
-Endpoint is OpenAI-compatible:
-  POST https://models.github.ai/inference/chat/completions
-  Authorization: Bearer <token>
+  LLM_API_KEY   the key (REQUIRED to enable the layer).  GitHub secret.
+  LLM_BASE_URL  OpenAI-compatible base, default Gemini:
+                https://generativelanguage.googleapis.com/v1beta/openai
+  LLM_MODEL     default "gemini-2.0-flash"
+  LLM_MAX_ITEMS cap items sent per run (default 40)
+
+Swap providers by changing those, e.g. Groq:
+  LLM_BASE_URL=https://api.groq.com/openai/v1  LLM_MODEL=llama-3.3-70b-versatile
+OpenAI:
+  LLM_BASE_URL=https://api.openai.com/v1       LLM_MODEL=gpt-4o-mini
+
+Everything is best-effort: no key, a bad response, a 4xx/5xx or a rate-limit
+all fall back cleanly to the keyword engine + extractive summaries. The bot
+never depends on it.
 """
 from __future__ import annotations
 
@@ -29,17 +38,33 @@ from .models import Article
 
 log = logging.getLogger("llm")
 
-ENDPOINT = os.environ.get(
-    "GITHUB_MODELS_ENDPOINT",
-    "https://models.github.ai/inference/chat/completions",
-)
-MODEL = os.environ.get("GITHUB_MODELS_MODEL", "openai/gpt-4o-mini")
+DEFAULT_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+
+def _base_url() -> str:
+    return os.environ.get("LLM_BASE_URL", DEFAULT_BASE).rstrip("/")
+
+
+def endpoint() -> str:
+    # Allow a full endpoint override, else append the standard chat path.
+    full = os.environ.get("LLM_ENDPOINT")
+    return full if full else _base_url() + "/chat/completions"
+
+
+MODEL = os.environ.get("LLM_MODEL", "gemini-2.0-flash")
 MAX_ITEMS = int(os.environ.get("LLM_MAX_ITEMS", "40"))   # cap tokens/cost per run
-TIMEOUT = 40
+JSON_MODE = os.environ.get("LLM_JSON_MODE", "1") not in ("0", "false", "False")
+TIMEOUT = 45
 
 
 def token() -> str | None:
-    return os.environ.get("GITHUB_MODELS_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    # LLM_API_KEY is the canonical name; accept common provider aliases too.
+    for name in ("LLM_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+                 "GROQ_API_KEY", "OPENAI_API_KEY"):
+        v = os.environ.get(name)
+        if v:
+            return v
+    return None
 
 
 def available() -> bool:
@@ -111,52 +136,60 @@ def refine(articles: list[Article], coverage: dict) -> list[Article] | None:
 
     batch = articles[:MAX_ITEMS]
     valid_tickers = set(coverage.get("tickers", {}).keys())
-    body = {
-        "model": MODEL,
-        "messages": _build_messages(batch, coverage),
-        "temperature": 0.1,
-        "response_format": {"type": "json_object"},
-    }
+    url = endpoint()
     headers = {
         "Authorization": f"Bearer {token()}",
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
+
+    def _call(json_mode: bool):
+        body = {
+            "model": MODEL,
+            "messages": _build_messages(batch, coverage),
+            "temperature": 0.1,
+        }
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        return requests.post(url, headers=headers, json=body, timeout=TIMEOUT)
+
     try:
-        r = requests.post(ENDPOINT, headers=headers, json=body, timeout=TIMEOUT)
+        r = _call(JSON_MODE)
+        # Some providers reject response_format with 400/422 — retry once plain.
+        if JSON_MODE and r.status_code in (400, 422):
+            log.info("LLM rejected json_object (%s) -> retrying without it", r.status_code)
+            r = _call(False)
     except Exception as exc:
-        log.warning("GitHub Models request error (%s) -> keyword fallback", exc)
+        log.warning("LLM request error (%s) -> keyword fallback", exc)
         return None
 
     if r.status_code == 429:
-        log.warning("GitHub Models rate-limited (429) -> keyword fallback")
+        log.warning("LLM rate-limited (429) -> keyword fallback")
         return None
     if r.status_code in (401, 403):
-        log.warning("GitHub Models auth %s -> keyword fallback "
-                    "(token lacks model inference access)", r.status_code)
+        log.warning("LLM auth %s -> keyword fallback (check LLM_API_KEY)", r.status_code)
         return None
 
     ctype = r.headers.get("content-type", "")
-    # Diagnostics: a non-JSON body (e.g. a bare "OK" from a redirect or a proxy)
-    # is the usual reason the layer silently no-ops. Surface exactly what came
-    # back so the Action log tells us endpoint/scope problems at a glance.
+    # Diagnostics: a non-JSON body is the usual reason the layer silently no-ops.
+    # Surface exactly what came back so the Action log pinpoints the problem.
     if "json" not in ctype.lower():
         log.warning(
-            "GitHub Models non-JSON reply -> keyword fallback | status=%s "
-            "ctype=%r final_url=%s redirects=%d body[:200]=%r",
-            r.status_code, ctype, r.url, len(r.history), r.text[:200],
+            "LLM non-JSON reply -> keyword fallback | status=%s ctype=%r "
+            "endpoint=%s model=%s body[:200]=%r",
+            r.status_code, ctype, url, MODEL, r.text[:200],
         )
         return None
     try:
         content = r.json()["choices"][0]["message"]["content"]
     except Exception as exc:
-        log.warning("GitHub Models bad JSON (%s) -> keyword fallback | "
+        log.warning("LLM bad response shape (%s) -> keyword fallback | "
                     "status=%s body[:200]=%r", exc, r.status_code, r.text[:200])
         return None
 
     items = _parse(content)
     if items is None:
-        log.warning("GitHub Models returned unparseable JSON -> keyword fallback")
+        log.warning("LLM returned unparseable JSON -> keyword fallback")
         return None
 
     kept: list[Article] = []
@@ -180,7 +213,8 @@ def refine(articles: list[Article], coverage: dict) -> list[Article] | None:
             kept.append(art)
 
     if not kept:
-        log.warning("GitHub Models kept 0 items -> keyword fallback")
+        log.warning("LLM kept 0 items -> keyword fallback")
         return None
-    log.info("GitHub Models: %d candidates -> %d unique stories", len(batch), len(kept))
+    log.info("LLM semantic dedup: %d candidates -> %d unique stories (model=%s)",
+             len(batch), len(kept), MODEL)
     return kept

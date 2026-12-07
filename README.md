@@ -7,11 +7,12 @@ and pushes each matched story to a Telegram group — **one news item per messag
 with headline + summary + which tickers it relates to + link.
 
 Runs on GitHub Actions cron. The core pipeline is fully self-contained (keyword
-relevance + extractive summaries, no API). An **optional semantic layer** uses
-**GitHub Models** — the free, GitHub-native inference API — as an extra
-cross-source de-duplication filter and to write sharper summaries; it needs no
-secret (the Action's built-in `GITHUB_TOKEN` with `models: read`) and the bot
-falls back automatically to the keyword engine whenever it is unavailable.
+relevance + extractive summaries, no API). An **optional semantic layer** calls
+a **free LLM API** (Google Gemini's free tier by default; any OpenAI-compatible
+provider works) as an extra cross-source de-duplication filter and to write
+sharper summaries. It needs one GitHub secret (`LLM_API_KEY`); if that secret is
+absent — or the call fails — the bot falls back automatically to the keyword
+engine. See [Enable the semantic layer](#enable-the-semantic-layer-optional).
 
 **Coverage:** `ACV` `HVN` `VJC` `AST` (aviation) · `DGC` `DHC` `PTB` `TLG` (industrials)
 
@@ -24,7 +25,7 @@ falls back automatically to the keyword engine whenever it is unavailable.
              ├─► scrape ─► keyword relevance ─► dedup (run) ─► dedup (history)
  Google News ┘            + ticker tagging                      │
                                                                 ▼
-                                            GitHub Models layer (optional):
+                                            LLM layer (optional, free API):
                                             semantic same-event dedup + summary
                                                                 │  └─ fallback ─┐
                                                                 ▼               ▼
@@ -62,16 +63,16 @@ falls back automatically to the keyword engine whenever it is unavailable.
    python -m src.db 30        # show the last 30 stories sent
    ```
 
-   **Semantic layer (optional, `src/llm.py`)** — when a token is present, the
-   fresh candidates are sent to **GitHub Models** in one batched call that does
-   what keyword rules cannot: it merges stories about the *same event* worded
-   differently across outlets (e.g. *"TLG chia cổ tức tiền mặt"* vs *"Thiên Long
-   thông qua phương án cổ tức"*), drops anything not truly tied to the coverage,
-   re-tags tickers, and writes a 2-sentence Vietnamese summary. It is **best
-   effort**: no token, a rate-limit (429), an auth error, or any bad response
-   all fall back cleanly to the keyword path below — the bot never depends on it.
-   Disable it for a run with `--no-llm`. Tune via env: `GITHUB_MODELS_MODEL`
-   (default `openai/gpt-4o-mini`), `LLM_MAX_ITEMS` (default 40).
+   **Semantic layer (optional, `src/llm.py`)** — when `LLM_API_KEY` is set, the
+   fresh candidates are sent to a free LLM in one batched call that does what
+   keyword rules cannot: it merges stories about the *same event* worded
+   differently across outlets (e.g. three outlets' takes on the TLG/Kokuyo board
+   change → one), drops anything not truly tied to the coverage, re-tags tickers,
+   and writes a 2-sentence Vietnamese summary. It is **best effort**: no key, a
+   rate-limit (429), an auth error, or any bad response all fall back cleanly to
+   the keyword path below — the bot never depends on it. Disable it for a run
+   with `--no-llm`. Configure via env (see below): `LLM_BASE_URL`, `LLM_MODEL`,
+   `LLM_MAX_ITEMS` (default 40).
 
 4. **Summary** (`src/summarizer.py`) — used whenever the semantic layer didn't
    write one: purely extractive — lead sentence + the sentences carrying the
@@ -107,6 +108,7 @@ falls back automatically to the keyword engine whenever it is unavailable.
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | the BotFather token |
 | `TELEGRAM_CHAT_ID`   | the group chat id (e.g. `-1001234567890`) |
+| `LLM_API_KEY` *(optional)* | free LLM key for the semantic de-dup layer — see below |
 
 ### 3. Push the repo
 The workflow `.github/workflows/news-bot.yml` runs on the cron schedule and also
@@ -115,6 +117,33 @@ has a manual **Run workflow** button (with a *dry run* toggle). It needs
 
 > First live run can be chatty (it has no history). Use the **dry run** button
 > once, or temporarily set a low `max_messages`, to sanity-check.
+
+### Enable the semantic layer (optional)
+
+The keyword engine already de-dups across sources, but stories about the *same
+event* worded very differently can slip through. The semantic layer closes that
+gap with one free LLM call per run. It's **off until you add a key** — without
+it the bot runs keyword-only.
+
+**Default: Google Gemini (free).**
+1. Get a free key at <https://aistudio.google.com/app/apikey> (Google account →
+   *Create API key*). The free tier is enough for this bot (one batched call per
+   run).
+2. Add it as repo secret **`LLM_API_KEY`** (same Actions secrets page as above).
+
+That's it — the next run logs `semantic layer active (model=gemini-2.0-flash)`.
+
+**Use a different provider** (no code change — set repo *variables* or edit the
+`env:` in the workflow):
+
+| Provider | `LLM_BASE_URL` | `LLM_MODEL` |
+|---|---|---|
+| Gemini (default) | *(unset)* | `gemini-2.0-flash` |
+| Groq | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` |
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
+
+Any OpenAI-compatible Chat Completions endpoint works. `LLM_MAX_ITEMS` (default
+40) caps how many candidates are sent per run.
 
 ---
 
@@ -162,7 +191,7 @@ src/scraper.py         fetch feeds + article bodies (backoff, gnews unwrap)
 src/sources.py         build feed list + Google-News search feeds
 src/filters.py         relevance scoring + tagging + dedup
 src/summarizer.py      extractive summary (no API)
-src/llm.py             optional GitHub Models semantic dedup/summary layer
+src/llm.py             optional LLM semantic dedup/summary layer (free API)
 src/telegram.py        message rendering + delivery
 src/db.py              SQLite log + cross-run dedup (NewsDB); `python -m src.db`
 src/main.py            pipeline orchestration

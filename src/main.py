@@ -106,18 +106,18 @@ def main():
         return (a.score, a.published.timestamp() if a.published else 0.0)
     fresh.sort(key=_rank, reverse=True)
 
-    # 4a) Optional semantic layer (GitHub Models). Does semantic same-event
-    #     de-dup + re-tagging + summaries in one batched call. Falls back to the
-    #     keyword path (returns None) when no token / rate-limited / error.
+    # 4a) Optional semantic layer (LLM). Does semantic same-event de-dup across
+    #     sources + re-tagging + summaries in one batched call. Falls back to the
+    #     keyword path (returns None) when no key / rate-limited / error.
     llm_used = False
     if not args.no_llm and llm.available():
         refined = llm.refine(fresh, coverage)
         if refined is not None:
             fresh = sorted(refined, key=_rank, reverse=True)
             llm_used = True
-            log.info("semantic layer active (GitHub Models)")
+            log.info("semantic layer active (model=%s)", llm.MODEL)
     elif not args.no_llm:
-        log.info("no model token -> keyword engine only")
+        log.info("no LLM_API_KEY -> keyword engine only")
 
     # 4b) Per-ticker burst cap — stop any single name flooding the channel, even
     #     when same-event dedup misses a reworded headline.
