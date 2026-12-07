@@ -31,6 +31,7 @@ import json
 import logging
 import os
 import re
+import time
 
 import requests
 
@@ -56,6 +57,8 @@ MODEL = os.environ.get("LLM_MODEL", "gemini-flash-latest")
 FALLBACK_MODEL = os.environ.get("LLM_FALLBACK_MODEL", "gemini-3.8-flash")
 MAX_ITEMS = int(os.environ.get("LLM_MAX_ITEMS", "40"))   # cap tokens/cost per run
 JSON_MODE = os.environ.get("LLM_JSON_MODE", "1") not in ("0", "false", "False")
+RETRIES = int(os.environ.get("LLM_RETRIES", "2"))        # extra tries on transient errors
+TRANSIENT = {429, 500, 502, 503, 529}                    # free-tier capacity blips
 TIMEOUT = 45
 
 
@@ -174,18 +177,27 @@ def refine(articles: list[Article], coverage: dict) -> list[Article] | None:
 
     model = MODEL
     try:
-        r = _call(model, JSON_MODE)
-        # Some providers reject response_format with 400/422 — retry once plain.
-        if JSON_MODE and r.status_code in (400, 422):
-            log.info("LLM rejected json_object (%s) -> retrying without it", r.status_code)
-            r = _call(model, False)
-        # A model that has been retired returns 404 "no longer available" — retry
-        # once with a pinned known-good model so a stale default self-heals.
-        if r.status_code == 404 and model != FALLBACK_MODEL \
-                and "available" in r.text.lower():
-            log.info("LLM model %s unavailable -> retrying with %s", model, FALLBACK_MODEL)
-            model = FALLBACK_MODEL
+        for attempt in range(RETRIES + 1):
             r = _call(model, JSON_MODE)
+            # Some providers reject response_format with 400/422 — retry plain.
+            if JSON_MODE and r.status_code in (400, 422):
+                log.info("LLM rejected json_object (%s) -> retrying without it", r.status_code)
+                r = _call(model, False)
+            # A retired model returns 404 "no longer available" — retry once with
+            # a pinned known-good model so a stale default self-heals.
+            if r.status_code == 404 and model != FALLBACK_MODEL \
+                    and "available" in r.text.lower():
+                log.info("LLM model %s unavailable -> retrying with %s", model, FALLBACK_MODEL)
+                model = FALLBACK_MODEL
+                r = _call(model, JSON_MODE)
+            # Transient capacity errors (free-tier 429/5xx) — brief backoff + retry.
+            if r.status_code in TRANSIENT and attempt < RETRIES:
+                wait = 3 * (attempt + 1)
+                log.info("LLM transient %s -> retry %d/%d in %ds",
+                         r.status_code, attempt + 1, RETRIES, wait)
+                time.sleep(wait)
+                continue
+            break
     except Exception as exc:
         log.warning("LLM request error (%s) -> keyword fallback", exc)
         return None
