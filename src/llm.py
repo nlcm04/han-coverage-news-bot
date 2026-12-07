@@ -124,17 +124,34 @@ def refine(articles: list[Article], coverage: dict) -> list[Article] | None:
     }
     try:
         r = requests.post(ENDPOINT, headers=headers, json=body, timeout=TIMEOUT)
-        if r.status_code == 429:
-            log.warning("GitHub Models rate-limited (429) -> keyword fallback")
-            return None
-        if r.status_code in (401, 403):
-            log.warning("GitHub Models auth %s -> keyword fallback "
-                        "(need token with models:read)", r.status_code)
-            return None
-        r.raise_for_status()
+    except Exception as exc:
+        log.warning("GitHub Models request error (%s) -> keyword fallback", exc)
+        return None
+
+    if r.status_code == 429:
+        log.warning("GitHub Models rate-limited (429) -> keyword fallback")
+        return None
+    if r.status_code in (401, 403):
+        log.warning("GitHub Models auth %s -> keyword fallback "
+                    "(token lacks model inference access)", r.status_code)
+        return None
+
+    ctype = r.headers.get("content-type", "")
+    # Diagnostics: a non-JSON body (e.g. a bare "OK" from a redirect or a proxy)
+    # is the usual reason the layer silently no-ops. Surface exactly what came
+    # back so the Action log tells us endpoint/scope problems at a glance.
+    if "json" not in ctype.lower():
+        log.warning(
+            "GitHub Models non-JSON reply -> keyword fallback | status=%s "
+            "ctype=%r final_url=%s redirects=%d body[:200]=%r",
+            r.status_code, ctype, r.url, len(r.history), r.text[:200],
+        )
+        return None
+    try:
         content = r.json()["choices"][0]["message"]["content"]
     except Exception as exc:
-        log.warning("GitHub Models call failed (%s) -> keyword fallback", exc)
+        log.warning("GitHub Models bad JSON (%s) -> keyword fallback | "
+                    "status=%s body[:200]=%r", exc, r.status_code, r.text[:200])
         return None
 
     items = _parse(content)
