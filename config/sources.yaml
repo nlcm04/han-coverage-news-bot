@@ -17,6 +17,9 @@ settings:
   lookback_hours: 24
   # Per-feed cap to avoid one noisy feed dominating a run.
   max_items_per_feed: 60
+  # Near-duplicate suppression window (days). Exact same-URL stories are never
+  # re-sent regardless; this governs how long a reworded version is also blocked.
+  dedup_window_days: 30
   # Google News locale.
   gnews_hl: "vi"
   gnews_gl: "VN"

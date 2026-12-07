@@ -40,10 +40,18 @@ No external model/API is used. Runs on GitHub Actions cron.
    Matching is accent-insensitive and word-boundary aware. A title hit counts
    double.
 
-3. **Dedup** — within a run, the same story from several sources collapses to the
-   richest/most authoritative copy (headline-fingerprint Jaccard). Across runs,
-   `state/seen.json` records sent URLs + headline fingerprints so nothing is ever
-   re-sent; it is committed back by the Action and auto-pruned after 21 days.
+3. **Dedup + database** — within a run, the same story from several sources
+   collapses to the richest/most authoritative copy (headline-fingerprint
+   Jaccard). Across runs, a **SQLite database** (`state/news.db`) keeps a
+   permanent, queryable log of every story sent and guarantees nothing is pushed
+   twice:
+   - **exact** url hash → a given article is sent at most once, *ever*;
+   - **near-duplicate** headline fingerprint → the same event reworded by another
+     outlet is suppressed for `dedup_window_days` (default 30).
+   The DB is committed back by the Action each run. Inspect it any time:
+   ```bash
+   python -m src.db 30        # show the last 30 stories sent
+   ```
 
 4. **Summary** (`src/summarizer.py`) — purely extractive: lead sentence + the
    sentences carrying the matched driver terms ("why it matters"). No API.
@@ -81,7 +89,7 @@ No external model/API is used. Runs on GitHub Actions cron.
 ### 3. Push the repo
 The workflow `.github/workflows/news-bot.yml` runs on the cron schedule and also
 has a manual **Run workflow** button (with a *dry run* toggle). It needs
-`contents: write` permission (already set) so it can commit `state/seen.json`.
+`contents: write` permission (already set) so it can commit `state/news.db`.
 
 > First live run can be chatty (it has no history). Use the **dry run** button
 > once, or temporarily set a low `max_messages`, to sanity-check.
@@ -133,10 +141,10 @@ src/sources.py         build feed list + Google-News search feeds
 src/filters.py         relevance scoring + tagging + dedup
 src/summarizer.py      extractive summary (no API)
 src/telegram.py        message rendering + delivery
-src/state.py           seen-store (cross-run dedup, auto-prune)
+src/db.py              SQLite log + cross-run dedup (NewsDB); `python -m src.db`
 src/main.py            pipeline orchestration
-.github/workflows/news-bot.yml   cron + manual trigger + state commit
-state/seen.json        persisted "already sent" (committed by the Action)
+.github/workflows/news-bot.yml   cron + manual trigger + DB commit
+state/news.db          SQLite log of every story sent (committed by the Action)
 ```
 
 ## Notes & limits

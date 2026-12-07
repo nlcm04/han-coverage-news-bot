@@ -58,15 +58,15 @@ jobs:
             python -m src.main
           fi
 
-      - name: Commit updated state
+      - name: Commit updated database
         if: ${{ github.event.inputs.dry_run != 'true' }}
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add state/seen.json
+          git add state/news.db
           if git diff --staged --quiet; then
-            echo "No state change."
+            echo "No DB change."
           else
-            git commit -m "chore(state): update seen.json [skip ci]"
+            git commit -m "chore(db): update news.db [skip ci]"
             git push
           fi

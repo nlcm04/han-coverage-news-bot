@@ -23,7 +23,7 @@ from .filters import RelevanceEngine, dedup_within_run
 from .models import Article
 from .scraper import fetch_all, fetch_body, _session
 from .sources import build_feeds
-from .state import SeenStore
+from .db import NewsDB
 from .summarizer import summarize
 from .telegram import Telegram
 
@@ -90,9 +90,9 @@ def main():
     relevant = dedup_within_run(relevant)
     log.info("after within-run dedup: %d", len(relevant))
 
-    # 4) Cross-run dedup (already sent before)
-    store = SeenStore()
-    fresh = [a for a in relevant if not store.seen(a)]
+    # 4) Cross-run dedup against the database (already sent before)
+    db = NewsDB(dedup_window_days=int(settings.get("dedup_window_days", 30)))
+    fresh = [a for a in relevant if not db.seen(a)]
     log.info("new (not previously sent): %d", len(fresh))
 
     # Rank: highest relevance score first, newest first.
@@ -120,18 +120,17 @@ def main():
     sent = 0
     for art in fresh:
         if tg.send(art):
-            store.mark(art)
             sent += 1
+            # Record to the DB only for REAL sends, so a --dry-run never
+            # pollutes the log or suppresses a later genuine send.
+            if not args.dry_run:
+                db.record(art)
         else:
             log.error("failed to send: %s", art.title[:80])
 
-    # 7) Persist state (also mark dry-run sends so --dry-run is idempotent-ish
-    #    only when NOT truly dry; in real dry-run we still record to avoid spam
-    #    on first live run — comment out the next line if you prefer otherwise)
-    if not args.dry_run:
-        store.save()
-
-    log.info("DONE — sent %d message(s)", sent)
+    log.info("DONE — sent %d message(s); DB now holds %d stories",
+             sent, db.count())
+    db.close()
     return 0
 
 
