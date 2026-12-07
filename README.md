@@ -131,14 +131,14 @@ it the bot runs keyword-only.
    run).
 2. Add it as repo secret **`LLM_API_KEY`** (same Actions secrets page as above).
 
-That's it — the next run logs `semantic layer active (model=gemini-2.0-flash)`.
+That's it — the next run logs `semantic layer active (model=gemini-flash-latest)`.
 
 **Use a different provider** (no code change — set repo *variables* or edit the
 `env:` in the workflow):
 
 | Provider | `LLM_BASE_URL` | `LLM_MODEL` |
 |---|---|---|
-| Gemini (default) | *(unset)* | `gemini-2.0-flash` |
+| Gemini (default) | *(unset)* | `gemini-flash-latest` |
 | Groq | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` |
 | OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
 

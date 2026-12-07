@@ -51,7 +51,9 @@ def endpoint() -> str:
     return full if full else _base_url() + "/chat/completions"
 
 
-MODEL = os.environ.get("LLM_MODEL", "gemini-2.0-flash")
+MODEL = os.environ.get("LLM_MODEL", "gemini-flash-latest")
+# Pinned known-good model, used only if the default returns 404 "unavailable".
+FALLBACK_MODEL = os.environ.get("LLM_FALLBACK_MODEL", "gemini-3.8-flash")
 MAX_ITEMS = int(os.environ.get("LLM_MAX_ITEMS", "40"))   # cap tokens/cost per run
 JSON_MODE = os.environ.get("LLM_JSON_MODE", "1") not in ("0", "false", "False")
 TIMEOUT = 45
@@ -109,6 +111,23 @@ def _build_messages(articles: list[Article], coverage: dict) -> list[dict]:
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def _api_error(r) -> str:
+    """Pull a human error message from an error response (OpenAI object or the
+    Gemini-style list), else the raw text."""
+    try:
+        data = r.json()
+        if isinstance(data, list) and data:
+            data = data[0]
+        if isinstance(data, dict):
+            err = data.get("error", data)
+            if isinstance(err, dict):
+                return str(err.get("message", err))
+            return str(err)
+    except Exception:
+        pass
+    return r.text
+
+
 def _parse(content: str) -> list[dict] | None:
     if not content:
         return None
@@ -143,9 +162,9 @@ def refine(articles: list[Article], coverage: dict) -> list[Article] | None:
         "Accept": "application/json",
     }
 
-    def _call(json_mode: bool):
+    def _call(model: str, json_mode: bool):
         body = {
-            "model": MODEL,
+            "model": model,
             "messages": _build_messages(batch, coverage),
             "temperature": 0.1,
         }
@@ -153,12 +172,20 @@ def refine(articles: list[Article], coverage: dict) -> list[Article] | None:
             body["response_format"] = {"type": "json_object"}
         return requests.post(url, headers=headers, json=body, timeout=TIMEOUT)
 
+    model = MODEL
     try:
-        r = _call(JSON_MODE)
+        r = _call(model, JSON_MODE)
         # Some providers reject response_format with 400/422 — retry once plain.
         if JSON_MODE and r.status_code in (400, 422):
             log.info("LLM rejected json_object (%s) -> retrying without it", r.status_code)
-            r = _call(False)
+            r = _call(model, False)
+        # A model that has been retired returns 404 "no longer available" — retry
+        # once with a pinned known-good model so a stale default self-heals.
+        if r.status_code == 404 and model != FALLBACK_MODEL \
+                and "available" in r.text.lower():
+            log.info("LLM model %s unavailable -> retrying with %s", model, FALLBACK_MODEL)
+            model = FALLBACK_MODEL
+            r = _call(model, JSON_MODE)
     except Exception as exc:
         log.warning("LLM request error (%s) -> keyword fallback", exc)
         return None
@@ -169,6 +196,10 @@ def refine(articles: list[Article], coverage: dict) -> list[Article] | None:
     if r.status_code in (401, 403):
         log.warning("LLM auth %s -> keyword fallback (check LLM_API_KEY)", r.status_code)
         return None
+    if r.status_code >= 400:
+        log.warning("LLM API error %s -> keyword fallback | model=%s msg=%r",
+                    r.status_code, model, _api_error(r)[:200])
+        return None
 
     ctype = r.headers.get("content-type", "")
     # Diagnostics: a non-JSON body is the usual reason the layer silently no-ops.
@@ -177,7 +208,7 @@ def refine(articles: list[Article], coverage: dict) -> list[Article] | None:
         log.warning(
             "LLM non-JSON reply -> keyword fallback | status=%s ctype=%r "
             "endpoint=%s model=%s body[:200]=%r",
-            r.status_code, ctype, url, MODEL, r.text[:200],
+            r.status_code, ctype, url, model, r.text[:200],
         )
         return None
     try:
