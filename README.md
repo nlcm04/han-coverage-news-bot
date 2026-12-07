@@ -56,16 +56,17 @@ No external model/API is used. Runs on GitHub Actions cron.
 4. **Summary** (`src/summarizer.py`) — purely extractive: lead sentence + the
    sentences carrying the matched driver terms ("why it matters"). No API.
 
-5. **Telegram** (`src/telegram.py`) — one HTML message per article:
+5. **Telegram** (`src/telegram.py`) — one minimal, informative message per
+   article (no icons, no large link-preview card):
 
-   > 📰 **Headline**
-   > 🏷️ Liên quan: ✈️ **ACV** 🛍️ **AST**
-   > 🧭 **ACV**: sân bay Long Thành, khách quốc tế
-   > 🗞️ CafeF · 2 giờ trước
+   > **Headline**
+   >
+   > **ACV · AST** — khách quốc tế, sân bay Long Thành
+   > CafeF · 2 giờ trước
    >
    > _summary…_
    >
-   > 🔗 Đọc bài gốc
+   > Đọc bài gốc
 
 ---
 
