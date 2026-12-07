@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+
+# Local scratch / outputs
+scratch_*.txt
+scratch_*.json
+*.log
+
+# Proprietary research inputs — do NOT publish
+references/
+*.pdf
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets — never commit tokens
+.env
+*.secret

@@ -1,0 +1,72 @@
+name: HAN Coverage News Bot
+
+# Runs on a schedule and pushes matched news to Telegram.
+# Cron is in UTC. Vietnam = UTC+7. The windows below cover ~06:00–22:00 ICT
+# roughly every 30 minutes on weekdays, lighter on weekends.
+on:
+  schedule:
+    # Weekdays, every 30 min from 23:00 UTC (06:00 ICT) to 15:00 UTC (22:00 ICT)
+    - cron: "0,30 23 * * 0-4"      # 06:00, 06:30 ICT (Mon-Fri mornings start)
+    - cron: "0,30 0-15 * * 1-5"    # 07:00–22:30 ICT weekdays
+    # Weekend: hourly, lighter
+    - cron: "0 1-14 * * 6,0"       # 08:00–21:00 ICT Sat/Sun
+  workflow_dispatch:                # manual "Run workflow" button
+    inputs:
+      dry_run:
+        description: "Dry run (do not send to Telegram)"
+        type: boolean
+        default: false
+      max_messages:
+        description: "Max messages this run"
+        default: "25"
+
+# Allow the job to commit the updated state file back to the repo.
+permissions:
+  contents: write
+
+# Never let two runs overlap (state file race).
+concurrency:
+  group: news-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run news bot
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          MAX_MESSAGES: ${{ github.event.inputs.max_messages || '25' }}
+        run: |
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            python -m src.main --dry-run
+          else
+            python -m src.main
+          fi
+
+      - name: Commit updated state
+        if: ${{ github.event.inputs.dry_run != 'true' }}
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add state/seen.json
+          if git diff --staged --quiet; then
+            echo "No state change."
+          else
+            git commit -m "chore(state): update seen.json [skip ci]"
+            git push
+          fi

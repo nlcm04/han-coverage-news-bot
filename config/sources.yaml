@@ -1,0 +1,127 @@
+# =============================================================================
+# SOURCE REGISTRY  —  diversified, official-leaning feeds
+# -----------------------------------------------------------------------------
+# Two kinds of sources:
+#   rss  : a fixed feed URL (fast, reliable). type: rss
+#   gnews: a Google-News RSS *search* built from coverage.yaml queries. These are
+#          injected automatically at runtime (see src/sources.py) so you don't
+#          list them here.
+#
+# Add/disable a source by editing this file only — no code changes needed.
+# `weight` biases dedup winner selection (higher = more authoritative, kept when
+# the same story appears on several sources).
+# =============================================================================
+
+settings:
+  # Only consider items published within this many hours (freshness gate).
+  lookback_hours: 24
+  # Per-feed cap to avoid one noisy feed dominating a run.
+  max_items_per_feed: 60
+  # Google News locale.
+  gnews_hl: "vi"
+  gnews_gl: "VN"
+  gnews_ceid: "VN:vi"
+  # User-Agent used for all HTTP requests (generic, no personal data).
+  user_agent: "Mozilla/5.0 (compatible; HanCoverageBot/1.0; +https://github.com/)"
+
+feeds:
+
+  # ── Báo chí tài chính / chứng khoán tổng hợp ──────────────────────────────
+  - id: cafef_chungkhoan
+    name: "CafeF - Chứng khoán"
+    type: rss
+    url: "https://cafef.vn/thi-truong-chung-khoan.rss"
+    weight: 5
+  - id: cafef_doanhnghiep
+    name: "CafeF - Doanh nghiệp"
+    type: rss
+    url: "https://cafef.vn/doanh-nghiep.rss"
+    weight: 5
+  - id: cafef_vimo
+    name: "CafeF - Vĩ mô"
+    type: rss
+    url: "https://cafef.vn/vi-mo-dau-tu.rss"
+    weight: 5
+  - id: vietstock_chungkhoan
+    name: "Vietstock - Chứng khoán"
+    type: rss
+    url: "https://vietstock.vn/830/chung-khoan/co-phieu.rss"
+    weight: 5
+  - id: vietstock_doanhnghiep
+    name: "Vietstock - Doanh nghiệp"
+    type: rss
+    url: "https://vietstock.vn/737/doanh-nghiep/hoat-dong-kinh-doanh.rss"
+    weight: 5
+  - id: vietstock_hanghoa
+    name: "Vietstock - Hàng hoá"
+    type: rss
+    url: "https://vietstock.vn/4139/hang-hoa.rss"
+    weight: 4
+
+  - id: vneconomy_chungkhoan
+    name: "VnEconomy - Chứng khoán"
+    type: rss
+    url: "https://vneconomy.vn/chung-khoan.rss"
+    weight: 5
+  - id: vneconomy_tieudiem
+    name: "VnEconomy - Tiêu điểm"
+    type: rss
+    url: "https://vneconomy.vn/tieu-diem.rss"
+    weight: 5
+
+  - id: vnexpress_kinhdoanh
+    name: "VnExpress - Kinh doanh"
+    type: rss
+    url: "https://vnexpress.net/rss/kinh-doanh.rss"
+    weight: 4
+  - id: vnexpress_thoisu
+    name: "VnExpress - Thời sự"
+    type: rss
+    url: "https://vnexpress.net/rss/thoi-su.rss"
+    weight: 3
+
+  - id: baodautu
+    name: "Báo Đầu tư"
+    type: rss
+    url: "https://baodautu.vn/doanh-nghiep.rss"
+    weight: 5
+  - id: baodautu_dautu
+    name: "Báo Đầu tư - Đầu tư"
+    type: rss
+    url: "https://baodautu.vn/dau-tu.rss"
+    weight: 4
+
+  - id: vietnambiz_doanhnghiep
+    name: "VietnamBiz - Doanh nghiệp"
+    type: rss
+    url: "https://vietnambiz.vn/doanh-nghiep.rss"
+    weight: 4
+  - id: vietnambiz_hanghoa
+    name: "VietnamBiz - Hàng hoá"
+    type: rss
+    url: "https://vietnambiz.vn/hang-hoa.rss"
+    weight: 4
+
+  # ── Chuyên ngành: Giao thông / Xây dựng / Hàng không ──────────────────────
+  - id: baogiaothong
+    name: "Báo Giao thông"
+    type: rss
+    url: "https://www.baogiaothong.vn/rss/home.rss"
+    weight: 4
+  - id: baoxaydung
+    name: "Báo Xây dựng (GTVT) - Trang chủ"
+    type: rss
+    url: "https://baoxaydung.vn/rss/home.rss"
+    weight: 4
+
+  # ── Chính phủ / Bộ ngành (official) ───────────────────────────────────────
+  - id: baochinhphu_kinhte
+    name: "Báo Điện tử Chính phủ - Kinh tế"
+    type: rss
+    url: "https://baochinhphu.vn/kinh-te.rss"
+    weight: 6
+  - id: baochinhphu_thitruong
+    name: "Báo Điện tử Chính phủ - Thị trường"
+    type: rss
+    url: "https://baochinhphu.vn/thi-truong.rss"
+    weight: 6

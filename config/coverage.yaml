@@ -1,0 +1,408 @@
+# =============================================================================
+# COVERAGE TAXONOMY  —  HAN Coverage Intelligence Bot (Aviation & Industrials)
+# -----------------------------------------------------------------------------
+# This file encodes WHAT news is relevant to each stock, including news that
+# never mentions the ticker or company name.
+#
+# How the relevance engine uses each field (see src/filters.py):
+#   anchors : definitive identifiers (company/ticker/unique subsidiary/project).
+#             A SINGLE anchor match -> article is relevant to this ticker.
+#   strong  : driver-specific terms. Specific enough that ~2 of them (or 1 in the
+#             headline) signal relevance. weight = 4.
+#   context : broad sector words. Alone they are noise; they only add weight to
+#             a story already supported by strong/anchor terms. weight = 1.
+#   exclude : if any of these matches, this ticker is NOT credited (kills common
+#             false positives — place names, homonyms, unrelated usages).
+#   queries : Google-News search strings. These proactively PULL thematic stories
+#             (e.g. "giá phốt pho vàng") that general feeds + ticker names miss.
+#             This is the main mechanism for catching news that never names the co.
+#   min_score : score threshold to tag the ticker when no anchor matched.
+#
+# Scoring: each matched keyword contributes weight, doubled if it appears in the
+# TITLE. Matching is accent-insensitive and word-boundary aware.
+# Keep keywords lowercase; the engine normalises Vietnamese diacritics.
+# =============================================================================
+
+defaults:
+  min_score: 6
+  strong_weight: 4
+  context_weight: 1
+  title_multiplier: 2
+
+tickers:
+
+  # ───────────────────────── AVIATION ─────────────────────────
+  ACV:
+    name: "Tổng công ty Cảng hàng không Việt Nam"
+    sector: "Hàng không - Hạ tầng"
+    anchors:
+      - "acv"
+      - "tổng công ty cảng hàng không"
+      - "airports corporation of vietnam"
+      - "cảng hàng không việt nam"
+    strong:
+      - "sân bay long thành"
+      - "long thành"
+      - "nhà ga t3 tân sơn nhất"
+      - "nhà ga t2 nội bài"
+      - "sân bay nội bài"
+      - "sân bay tân sơn nhất"
+      - "cục hàng không"
+      - "lượng khách qua cảng"
+      - "sản lượng hành khách hàng không"
+      - "phí phục vụ hành khách"
+      - "phí cất hạ cánh"
+      - "công suất sân bay"
+      - "nhà ga hành khách"
+      - "sân bay gia bình"
+      - "sân bay phú quốc"
+      - "đường băng"
+      - "acv niêm yết"
+      - "thu phí sân bay"
+    context:
+      - "sân bay"
+      - "hàng không"
+      - "hành khách quốc tế"
+      - "khách quốc tế"
+      - "du lịch"
+      - "đầu tư công"
+      - "nhà ga"
+    exclude:
+      - "sân bay trực thăng"
+    queries:
+      - "sân bay Long Thành tiến độ"
+      - "ACV cảng hàng không"
+      - "sản lượng hành khách sân bay Việt Nam"
+      - "nhà ga T3 Tân Sơn Nhất"
+      - "mở rộng nhà ga T2 Nội Bài"
+      - "khách quốc tế đến Việt Nam"
+      - "Cục Hàng không Việt Nam thống kê"
+    min_score: 6
+
+  HVN:
+    name: "Tổng Công ty Hàng không Việt Nam (Vietnam Airlines)"
+    sector: "Hàng không"
+    anchors:
+      - "vietnam airlines"
+      - "hvn"
+      - "hàng không quốc gia"
+      - "pacific airlines"
+      - "skypec"
+      - "vietnam airlines group"
+    strong:
+      - "pratt & whitney"
+      - "pratt whitney"
+      - "động cơ pw"
+      - "triệu hồi động cơ"
+      - "động cơ gtf"
+      - "phát hành cổ phiếu hàng không"
+      - "tăng vốn vietnam airlines"
+      - "thoái vốn skypec"
+      - "lợi suất hành khách"
+      - "hệ số lấp đầy"
+      - "đội bay thân rộng"
+      - "máy bay thân hẹp"
+      - "vietravel airlines"
+      - "sun phuquoc airways"
+      - "sun phú quốc airways"
+      - "giá nhiên liệu bay"
+      - "nhiên liệu hàng không"
+    context:
+      - "hàng không"
+      - "đường bay quốc tế"
+      - "giá vé máy bay"
+      - "đội tàu bay"
+      - "khách quốc tế"
+      - "giá dầu"
+    exclude: []
+    queries:
+      - "Vietnam Airlines lợi nhuận"
+      - "Vietnam Airlines tăng vốn phát hành cổ phiếu"
+      - "Vietnam Airlines đội bay máy bay"
+      - "Pratt Whitney động cơ triệu hồi"
+      - "thoái vốn Skypec"
+      - "hãng hàng không Việt Nam đường bay quốc tế"
+    min_score: 6
+
+  VJC:
+    name: "CTCP Hàng không Vietjet"
+    sector: "Hàng không"
+    anchors:
+      - "vietjet"
+      - "viet jet"
+      - "vjc"
+    strong:
+      - "hãng hàng không chi phí thấp"
+      - "đặt mua máy bay"
+      - "đơn hàng máy bay airbus"
+      - "đơn hàng boeing"
+      - "sale and leaseback"
+      - "bán và thuê lại máy bay"
+      - "mở đường bay"
+      - "giá nhiên liệu bay"
+      - "nhiên liệu hàng không"
+      - "khách du lịch trung quốc"
+      - "hệ số lấp đầy"
+      - "lợi suất hành khách"
+    context:
+      - "hàng không"
+      - "đường bay quốc tế"
+      - "giá vé máy bay"
+      - "đội tàu bay"
+      - "giá dầu"
+      - "khách quốc tế"
+    exclude: []
+    queries:
+      - "Vietjet lợi nhuận kết quả kinh doanh"
+      - "Vietjet đặt mua máy bay Airbus Boeing"
+      - "Vietjet mở đường bay quốc tế"
+      - "Vietjet khách Trung Quốc"
+    min_score: 6
+
+  AST:
+    name: "CTCP Dịch vụ Hàng không Taseco (Taseco Airs)"
+    sector: "Dịch vụ hàng không - Bán lẻ"
+    anchors:
+      - "taseco"
+      - "taseco airs"
+      - "ast"
+      - "vinacs"
+    strong:
+      - "bán lẻ sân bay"
+      - "hàng miễn thuế"
+      - "cửa hàng miễn thuế"
+      - "duty free"
+      - "phòng chờ thương gia"
+      - "phòng chờ sân bay"
+      - "nhà ga t3 tân sơn nhất"
+      - "nhà ga t2 nội bài"
+      - "chi tiêu của hành khách"
+      - "sojitz"
+      - "du lịch đà nẵng"
+    context:
+      - "sân bay"
+      - "khách quốc tế"
+      - "hành khách quốc tế"
+      - "du lịch"
+      - "khách sạn"
+      - "bán lẻ"
+    exclude: []
+    queries:
+      - "Taseco Airs bán lẻ sân bay"
+      - "hàng miễn thuế sân bay Việt Nam"
+      - "khách quốc tế chi tiêu sân bay"
+      - "du lịch Đà Nẵng khách quốc tế"
+    min_score: 7
+
+  # ──────────────────────── INDUSTRIALS ───────────────────────
+  DGC:
+    name: "CTCP Tập đoàn Hóa chất Đức Giang"
+    sector: "Hóa chất - Phốt pho"
+    anchors:
+      - "đức giang"
+      - "dgc"
+      - "hóa chất đức giang"
+    strong:
+      - "phốt pho vàng"
+      - "photpho vàng"
+      - "phốt pho"
+      - "p4"
+      - "quặng apatit"
+      - "axit photphoric"
+      - "axit phosphoric"
+      - "thuế xuất khẩu phốt pho"
+      - "xút clo"
+      - "xút - clo"
+      - "lưu huỳnh"
+      - "amoniac"
+      - "tằng loỏng"
+      - "khai thác khoáng sản apatit"
+      - "boxit nhôm"
+      - "chất bán dẫn nhu cầu"
+    context:
+      - "hóa chất"
+      - "phân bón"
+      - "khoáng sản"
+      - "xuất khẩu hóa chất"
+      - "bán dẫn"
+      - "lào cai"
+    exclude: []
+    queries:
+      - "giá phốt pho vàng"
+      - "Hóa chất Đức Giang DGC"
+      - "thuế xuất khẩu phốt pho P4"
+      - "giá quặng apatit"
+      - "điều tra khai thác khoáng sản Tằng Loỏng"
+      - "dự án xút clo"
+    min_score: 6
+
+  DHC:
+    name: "CTCP Đông Hải Bến Tre"
+    sector: "Giấy bao bì"
+    anchors:
+      - "đông hải bến tre"
+      - "dhc"
+      - "giấy đông hải"
+      - "nhà máy giao long"
+    strong:
+      - "giấy bao bì"
+      - "giấy kraft"
+      - "kraftliner"
+      - "testliner"
+      - "thùng carton"
+      - "giấy thu hồi"
+      - "giấy occ"
+      - "recovered paper"
+      - "giá giấy"
+      - "hiệp hội giấy"
+      - "vppa"
+      - "làng nghề giấy phong khê"
+      - "phong khê"
+      - "công suất giấy"
+    context:
+      - "bao bì"
+      - "ngành giấy"
+      - "đóng gói"
+      - "xuất khẩu"
+      - "carton"
+    exclude:
+      - "giấy tờ tùy thân"
+      - "giấy phép lái xe"
+      - "giấy chứng nhận"
+      - "giấy khai sinh"
+    queries:
+      - "giá giấy bao bì Việt Nam"
+      - "Đông Hải Bến Tre DHC"
+      - "ngành giấy bao bì công suất"
+      - "giá giấy OCC thùng carton"
+      - "hiệp hội giấy VPPA"
+    min_score: 7
+
+  PTB:
+    name: "CTCP Phú Tài"
+    sector: "Đa ngành - Gỗ, Đá, Toyota"
+    anchors:
+      - "phú tài"
+      - "ptb"
+    strong:
+      - "đá thạch anh"
+      - "đá ốp lát"
+      - "đá granite"
+      - "đồ gỗ xuất khẩu"
+      - "xuất khẩu gỗ"
+      - "tủ bếp"
+      - "thuế đồ gỗ"
+      - "thuế gỗ mỹ"
+      - "thuế quan đồ gỗ"
+      - "nội thất xuất khẩu"
+      - "toyota bình định"
+      - "phú tài residence"
+      - "phú tài central life"
+    context:
+      - "ngành gỗ"
+      - "xuất khẩu sang mỹ"
+      - "thuế quan"
+      - "nhà ở mỹ"
+      - "đầu tư công"
+      - "bình định"
+      - "bất động sản"
+    exclude:
+      - "phường phú tài"
+      - "khu phố phú tài"
+    queries:
+      - "Phú Tài PTB kết quả kinh doanh"
+      - "thuế quan đồ gỗ Việt Nam xuất khẩu Mỹ"
+      - "xuất khẩu đá thạch anh ốp lát"
+      - "ngành gỗ Việt Nam thuế Mỹ"
+      - "Toyota doanh số Việt Nam"
+    min_score: 7
+
+  TLG:
+    name: "CTCP Tập đoàn Thiên Long"
+    sector: "Văn phòng phẩm"
+    anchors:
+      - "thiên long"
+      - "tlg"
+      - "bút thiên long"
+      - "tập đoàn thiên long"
+    strong:
+      - "văn phòng phẩm"
+      - "bút viết"
+      - "hạt nhựa"
+      - "nhựa nguyên sinh"
+      - "giá hạt nhựa"
+      - "nhựa pp"
+      - "nhựa pe"
+      - "kokuyo"
+      - "newell"
+      - "mùa tựu trường"
+      - "xuất khẩu văn phòng phẩm"
+      - "thoái vốn pnc"
+    context:
+      - "tiêu dùng nội địa"
+      - "xuất khẩu"
+      - "bán lẻ"
+      - "philippines"
+      - "giá nhựa"
+    exclude:
+      - "núi thiên long"
+      - "khu du lịch thiên long"
+      - "thiên long bát bộ"
+    queries:
+      - "Thiên Long TLG văn phòng phẩm"
+      - "Kokuyo Thiên Long thâu tóm"
+      - "giá hạt nhựa nguyên sinh"
+      - "xuất khẩu văn phòng phẩm Việt Nam"
+    min_score: 7
+
+# =============================================================================
+# CROSS-CUTTING MACRO THEMES
+# Stories matched here are tagged to EVERY listed ticker (in addition to any
+# ticker-level match). Lets one jet-fuel story fan out to ACV/HVN/VJC at once.
+# =============================================================================
+macro_themes:
+  - name: "Giá nhiên liệu bay / dầu Brent"
+    strong:
+      - "giá nhiên liệu bay"
+      - "nhiên liệu hàng không"
+      - "jet fuel"
+      - "giá dầu brent"
+      - "giá xăng dầu thế giới"
+    tickers: [ACV, HVN, VJC]
+    queries:
+      - "giá nhiên liệu bay jet fuel"
+      - "giá dầu Brent hôm nay"
+
+  - name: "Khách quốc tế & chính sách visa"
+    strong:
+      - "khách quốc tế đến việt nam"
+      - "khách du lịch quốc tế"
+      - "miễn thị thực"
+      - "chính sách visa"
+      - "lượng khách du lịch"
+    tickers: [ACV, AST, VJC, HVN]
+    queries:
+      - "khách quốc tế đến Việt Nam tăng trưởng"
+      - "miễn thị thực visa du lịch Việt Nam"
+
+  - name: "Thuế quan Mỹ & thương mại"
+    strong:
+      - "thuế đối ứng"
+      - "thuế quan mỹ"
+      - "chính sách thuế của mỹ"
+      - "reciprocal tariff"
+      - "nhà trắng áp thuế"
+    tickers: [PTB, TLG, DHC]
+    queries:
+      - "thuế đối ứng Mỹ Việt Nam"
+      - "Mỹ áp thuế hàng Việt Nam xuất khẩu"
+
+  - name: "Căng thẳng Trung Đông / vận tải biển"
+    strong:
+      - "căng thẳng trung đông"
+      - "eo biển hormuz"
+      - "xung đột trung đông"
+      - "giá cước vận tải biển"
+    tickers: [ACV, HVN, VJC, DHC]
+    queries:
+      - "căng thẳng Trung Đông giá dầu"

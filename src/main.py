@@ -1,0 +1,139 @@
+"""Pipeline entry point.
+
+  scrape -> relevance filter -> within-run dedup -> cross-run (state) dedup
+         -> summarize -> Telegram (1 msg/article) -> persist state
+
+Fully self-contained: no external model/API is ever called.
+
+Run locally:
+  python -m src.main --dry-run            # no Telegram, prints messages
+  python -m src.main --max 5 --no-body    # limit + skip body fetch (faster)
+Env:
+  TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID   (required unless --dry-run)
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+
+from . import config
+from .filters import RelevanceEngine, dedup_within_run
+from .models import Article
+from .scraper import fetch_all, fetch_body, _session
+from .sources import build_feeds
+from .state import SeenStore
+from .summarizer import summarize
+from .telegram import Telegram
+
+
+def _force_utf8_stdout():
+    # Windows consoles default to cp1252 and choke on emoji in --dry-run prints.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+
+
+def setup_logging(verbose: bool):
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format="%(asctime)s %(levelname)-7s %(name)-10s %(message)s",
+        datefmt="%H:%M:%S",
+        stream=sys.stdout,
+    )
+
+
+def parse_args():
+    ap = argparse.ArgumentParser(description="HAN Coverage Intelligence Bot")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="Do everything except send to Telegram (prints messages).")
+    ap.add_argument("--max", type=int, default=int(os.environ.get("MAX_MESSAGES", "25")),
+                    help="Max messages to send in one run (safety cap).")
+    ap.add_argument("--no-body", action="store_true",
+                    help="Skip fetching article bodies (faster, weaker summaries).")
+    ap.add_argument("--verbose", action="store_true")
+    return ap.parse_args()
+
+
+def main():
+    args = parse_args()
+    _force_utf8_stdout()
+    setup_logging(args.verbose)
+    log = logging.getLogger("main")
+
+    coverage = config.load_coverage()
+    sources_cfg = config.load_sources()
+    settings = sources_cfg.get("settings", {})
+
+    feeds = build_feeds(sources_cfg, coverage)
+    log.info("built %d feeds (%d static + google-news queries)",
+             len(feeds), len(sources_cfg.get("feeds", [])))
+
+    # 1) Scrape
+    raw = fetch_all(feeds, settings)
+
+    # map feed id -> hint tickers (for google-news topic scoping)
+    hint_map = {f.id: f.hint_tickers for f in feeds}
+
+    # 2) Relevance
+    engine = RelevanceEngine(coverage)
+    relevant: list[Article] = []
+    for art in raw:
+        if engine.score_article(art, hint_tickers=hint_map.get(art.source_id, ())):
+            relevant.append(art)
+    log.info("relevant: %d / %d raw", len(relevant), len(raw))
+
+    # 3) Dedup within run
+    relevant = dedup_within_run(relevant)
+    log.info("after within-run dedup: %d", len(relevant))
+
+    # 4) Cross-run dedup (already sent before)
+    store = SeenStore()
+    fresh = [a for a in relevant if not store.seen(a)]
+    log.info("new (not previously sent): %d", len(fresh))
+
+    # Rank: highest relevance score first, newest first.
+    fresh.sort(
+        key=lambda a: (a.score, a.published.timestamp() if a.published else 0.0),
+        reverse=True,
+    )
+    fresh = fresh[: args.max]
+
+    # 5) Enrich + summarize (extractive, no external API)
+    sess = _session(settings.get("user_agent", "HanCoverageBot/1.0"))
+    for art in fresh:
+        if not args.no_body:
+            art.body = fetch_body(art.url, settings, session=sess)
+        art.final_summary = summarize(art)
+
+    # 6) Deliver
+    token = config.env("TELEGRAM_BOT_TOKEN")
+    chat_id = config.env("TELEGRAM_CHAT_ID")
+    dry = args.dry_run or not (token and chat_id)
+    if dry and not args.dry_run:
+        log.warning("TELEGRAM_BOT_TOKEN/CHAT_ID not set -> dry-run mode")
+    tg = Telegram(token or "", chat_id or "", dry_run=dry)
+
+    sent = 0
+    for art in fresh:
+        if tg.send(art):
+            store.mark(art)
+            sent += 1
+        else:
+            log.error("failed to send: %s", art.title[:80])
+
+    # 7) Persist state (also mark dry-run sends so --dry-run is idempotent-ish
+    #    only when NOT truly dry; in real dry-run we still record to avoid spam
+    #    on first live run — comment out the next line if you prefer otherwise)
+    if not args.dry_run:
+        store.save()
+
+    log.info("DONE — sent %d message(s)", sent)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
