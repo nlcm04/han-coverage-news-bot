@@ -125,13 +125,16 @@ event* worded very differently can slip through. The semantic layer closes that
 gap with one free LLM call per run. It's **off until you add a key** — without
 it the bot runs keyword-only.
 
-**Default: Google Gemini (free).**
-1. Get a free key at <https://aistudio.google.com/app/apikey> (Google account →
-   *Create API key*). The free tier is enough for this bot (one batched call per
-   run).
+**Currently wired to Groq (free, reliable, fast).**
+1. Get a free key at <https://console.groq.com/keys> (sign in → *Create API Key*).
 2. Add it as repo secret **`LLM_API_KEY`** (same Actions secrets page as above).
 
-That's it — the next run logs `semantic layer active (model=gemini-flash-latest)`.
+That's it — the next run logs `semantic layer active (model=llama-3.3-70b-versatile)`.
+The provider/model are set in the workflow `env:` (`LLM_BASE_URL`, `LLM_MODEL`).
+
+> The code's built-in default (if you remove those `env:` lines) is **Google
+> Gemini** — key from <https://aistudio.google.com/app/apikey>. Gemini's free
+> tier can return `503 "high demand"`; Groq is used here because it's steadier.
 
 **Use a different provider** (no code change — set repo *variables* or edit the
 `env:` in the workflow):

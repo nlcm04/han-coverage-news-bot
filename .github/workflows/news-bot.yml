@@ -51,12 +51,14 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           MAX_MESSAGES: ${{ github.event.inputs.max_messages || '25' }}
-          # Optional semantic de-dup layer (OpenAI-compatible; Gemini free tier
-          # by default). If this secret is unset the bot runs keyword-only.
+          # Optional semantic de-dup layer (OpenAI-compatible). If this secret is
+          # unset the bot runs keyword-only. Currently wired to Groq's free tier
+          # (reliable + fast). LLM_API_KEY must hold a Groq key (console.groq.com).
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-          # Optional overrides to switch provider/model without code changes:
-          # LLM_BASE_URL: https://api.groq.com/openai/v1
-          # LLM_MODEL: llama-3.3-70b-versatile
+          LLM_BASE_URL: https://api.groq.com/openai/v1
+          LLM_MODEL: llama-3.3-70b-versatile
+          LLM_FALLBACK_MODEL: llama-3.1-8b-instant
+          # To use Gemini instead: delete the three lines above (key = a Gemini key).
         run: |
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
             python -m src.main --dry-run
